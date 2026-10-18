@@ -571,6 +571,8 @@ Such a situation MUST declare:
 - **progress_measure**: the quantity that expresses whether progress is occurring (Section 10.4.3)
 - **if_no_exit**: what happens when none of the means takes effect
 
+If repeated failures or rejections leave the situation unresolved, it remains subject to its `if_no_exit` declaration; recording each attempt's outcome as `FAILED` or `REJECTED` does not by itself mean the situation was left.
+
 The place of declaration is **not restricted to States**. In a design where a machine remains under the same condition without changing state, what creates the stall is **the Guard that keeps the Transition from succeeding**. In that case the declaration MUST be placed on the Guard. If States are fixed as the only place of declaration, this form of stall cannot be expressed.
 
 #### 10.4.2 Providers of Exits, and the Condition for Self-Help
@@ -611,6 +613,8 @@ A `progress_measure` MUST declare:
 
 `resets_on` MUST NOT include **operations the system itself performed in order to make progress**. In a design where the measure resets on each remedy or retry, **the more action is taken, the further away any mechanism triggered by that measure becomes**.
 
+Retries of the same logical operation, re-creations of a child operation, and re-issuing the same request under a new identifier are all such operations and are therefore excluded from `resets_on` by this rule.
+
 A measure SHOULD be derived from **progress itself**. Deriving it from an internal classification or working state allows the measure to move while the externally observable situation does not change.
 
 #### 10.4.4 Cycles in the Dependency Graph
@@ -646,6 +650,10 @@ A form that records only the occasions on which a situation was left **retains n
 #### 10.4.8 Assumptions Behind Progress
 
 A claim of progress holds only under assumptions about the environment. Assumptions such as a periodic process continuing to run, or input continuing to arrive, SHOULD be declared as **the preconditions of progress**.
+
+When a progress guarantee depends on a precondition of the execution environment (for example, that the process or scheduler that delivers or evaluates Events keeps running and keeps reaching that evaluation), the definition MUST declare **who is responsible for observing that precondition**, and **the scope of the guarantee when the precondition does not hold or cannot be observed**.
+
+This declaration does not require an independent monitor or any particular notification mechanism. A limited declaration is valid, for example: "progress is guaranteed only while the event loop runs; its own stoppage is not detected." Where a machine that detects is placed, its handoff is governed by Section 10.4.6. For existing conformance claims, adoption of this declaration follows Section 14.5.
 
 When a precondition is written in absolute time, **its meaning changes in an environment whose execution rate differs from the time base of the subject system**. A precondition that involves time MUST state what that time is measured against.
 
@@ -692,6 +700,7 @@ When definitions are structured, static analysis can detect:
 - a cycle in the dependency graph with no self-help means that can succeed within that cycle (Section 10.4.4)
 - a machine that only detects, without a declaration of where its findings are handed (Section 10.4.6)
 - a mechanism triggered by the passage of time, without a declaration of the clock that measures it and the conditions under which that clock advances (Section 10.4.8)
+- a progress guarantee that depends on a precondition of the execution environment but lacks a declaration of who observes that precondition or of the guarantee's scope when it does not hold or cannot be observed (Section 10.4.8)
 - an implementation that references a judgement its machine declared it does not own (Section 3.7)
 - a control on the intent-breaking side that lacks a declaration of the diagnostic it expects (Section 11.1.1)
 - a record that names a machine for which no definition exists (Section 12.1)
@@ -979,7 +988,7 @@ Example of a situation that can stall (Section 10.4):
   "progress_measure": {
     "quantity": "number of confirmed chunks",
     "advances_when": "a new chunk was confirmed",
-    "resets_on": ["session_restarted"]
+    "resets_on": ["new_usage_session_started_by_external_actor"]
   },
   "exits": [
     {
@@ -1066,6 +1075,7 @@ An implementation conforms to Core SFA when it provides:
 - a co-satisfiability declaration, and an outcome able to retain the candidates that held, wherever multiple candidates for the same Event can hold at once (Sections 4.2.1 and 6.3)
 - a declared `exits`, `progress_measure`, and `if_no_exit` for every situation that can stall (Section 10.4.1)
 - a declared provider for every entry in `exits`, and a declared `requires_change_in` wherever self-help is claimed (Section 10.4.2)
+- a declaration of who observes each execution-environment precondition on which a progress guarantee depends, and of the guarantee's scope when that precondition does not hold or cannot be observed (Section 10.4.8)
 - a reconciliation contract wherever an external Action can have an ambiguous outcome (Section 4.4.1)
 
 ### 14.2 Distributed SFA
