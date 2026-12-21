@@ -41,6 +41,8 @@ Booleans, sequence values, timeout waits, ownership, pending status, and similar
 
 Local calculations, temporary variables, and rendering-only values do not all need to become State. SFA concerns control state that affects system flow, acceptable Events, exclusivity, ownership, retries, and completion decisions.
 
+The behavior required by the domain specification determines which input histories the automaton must distinguish (Section 3.1.1).
+
 ### 2.2 Canonical Event
 
 Events accepted by a State machine MUST be defined as Canonical Events independent of the original input source.
@@ -92,6 +94,18 @@ MachineInstance = {
 - `definition`: State and Transition definitions
 - `role`: the owner of the instance or current State
 - `lifecycle_identity`: an ID or equivalent boundary that identifies the instance
+
+#### 3.1.1 Automaton Resolution and Distinguishable Histories
+
+An SFA State machine can be viewed as an automaton that updates its state and produces outcomes and effects in response to inputs. Its control state at a given point includes the State ID and the explicit Context used in subsequent decisions. **Resolution** here means the ability to keep the distinctions required by the specification available until they are needed.
+
+**If the domain specification requires different behavior when the same input sequence follows two reachable input histories, the model MUST preserve the distinction in a form available to the decision that depends on it.** This includes cases where the next input produces the same result and the difference first appears several inputs later.
+
+Identify the boundary at which inputs are supplied and the boundary at which results are observed. Start both histories under the same initial conditions, then apply the same continuation under the same external conditions. Include timing and ordering in the comparison when they affect a decision. Compare the observations required by the domain specification. These may include input acceptance, Event outcomes, which external effects occur, their targets, and their count, order, and timing.
+
+The model MAY represent a distinction using separate States, Context within a State, or an Event that conveys a distinction made by a declared input producer. When the producer makes a decision based on history, Section 2.1 applies to the state used in that decision. Section 3.4.1 governs the provenance of decision inputs. A value that becomes available only after the decision cannot satisfy this requirement.
+
+For example, if the previous input value suffices, the model need only retain that value. SFA does not require the full history, a State ID per history, or minimization of the automaton. Section 15.1 illustrates this principle.
 
 ### 3.2 State Definition
 
@@ -375,6 +389,8 @@ Projection prevents source-specific input formats from leaking into the State ma
 When user input, automated control, an API, and a Worker request the same semantic operation, they SHOULD project to the same Canonical Event.
 
 This allows the same Transition, Guard, and Action to be reused without duplicating domain behavior for each input source.
+
+When inputs converge, Projection MUST NOT erase a distinction required by Section 3.1.1. Inputs may share an Event type if the payload or explicit Context preserves the necessary distinction.
 
 ### 5.3 Responsibilities of Projection
 
@@ -785,6 +801,8 @@ The following require runtime tests, contract tests, property tests, simulation,
 
 SFA does not claim that every bug can be guaranteed away through static analysis alone.
 
+Even complete coverage of State and Event combinations cannot by itself establish that the model distinguishes input histories correctly before they converge. For example, a test that sets the previous value directly in Context can miss a failure to update that value on the actual input path (Section 11.3.1).
+
 When no engine executes the definitions — that is, when the definitions are used only as a design and verification baseline — **the fact that verification has covered every declared Transition is not evidence that the implementation performs those Transitions**. In that case, verification is placed not on Transition coverage but on the correspondence between Guards, invariants, and the mechanism (where each declared decision is actually made).
 
 ### 11.3 Recommended Contract Tests
@@ -809,6 +827,17 @@ When no engine executes the definitions — that is, when the definitions are us
 - **that an ambiguous external side-effect outcome is reconciled before retry** (exercise at least an applied-but-unobserved case and a not-applied case; confirm that an already-applied effect is not repeated, that retry occurs only under `safe_retry_when`, and that conflict or indeterminate outcomes do not become blind retry; Section 4.4.1)
 - **that an irreversibility boundary changes the recovery policy** (exercise a later failure both before and after the boundary; confirm that a recovery path invalidated by the boundary is not used after it unless its preconditions are independently re-established; Section 4.4.2)
 - **that a record naming a machine with no definition has its claim withheld without the record being dropped** (Section 12.1)
+
+#### 11.3.1 Testing Histories with a Common Continuation
+
+When the required behavior depends on history, verification SHOULD use the following comparison.
+
+1. Choose two histories and a common continuation from the domain specification. Determine what should differ and when, independently of the Transition definitions under test.
+2. Replay each history separately from the same initial conditions. Supply inputs upstream of the point where the distinction could be lost, letting the actual producer generate the values used in the decision.
+3. Apply the common continuation and compare each run with its expected results at each observation point. Check for prohibited side effects as well.
+4. Check that deliberately erasing the required distinction produces the expected diagnostic. Also check a change of representation that preserves the distinction (Section 11.1.2).
+
+If a result differs from its expected value, determine whether the necessary information was lost before the decision or was available but used incorrectly by a Guard or Action. Agreement on the selected pairs of histories does not establish agreement on untested histories.
 
 ---
 
@@ -1073,6 +1102,7 @@ Example of a check whose subject is structure (Section 11.1.1):
 An implementation conforms to Core SFA when it provides:
 
 - Explicit State
+- the ability to distinguish input histories for which the specification requires different behavior (Section 3.1.1)
 - Canonical Event
 - Declared Transition
 - Pure Guard / Controlled Action
@@ -1158,3 +1188,14 @@ Games, Web UIs, distributed processing systems, and device-control systems may a
 For example, a design in which manual input and an automated Controller project to the same Canonical Event and share an existing Transition demonstrates the benefit of Projection. However, concrete Event names, keys, screens, persistence methods, and domain rules are not part of the common SFA specification.
 
 Application examples are used to explain and verify the common specification. Application-specific rules MUST NOT be introduced into the normative specification without first being abstracted into a general principle.
+
+### 15.1 Rising Edges While Notifications Are Enabled
+
+Initially, notifications are disabled and the previous value is 0. Each `SAMPLE(v)` supplies either 0 or 1 and updates the previous value even while notifications are disabled. A change from 0 to 1 produces exactly one notification if notifications are enabled. No other sample produces a notification. `ENABLE` enables notifications and preserves the previous value.
+
+| Input history | First common input `ENABLE` | Second common input `SAMPLE(1)` |
+| --- | --- | --- |
+| `SAMPLE(0)` | No notification | Change from 0 to 1. One notification |
+| `SAMPLE(1)` | No notification | Value remains 1. No notification |
+
+Both runs end with notifications enabled and a previous value of 1. Comparing only the final states would miss the difference in notification counts. Dropping samples while notifications are disabled leaves the previous value at 0 in the second run, producing one extra notification. Keeping the previous value in Context even while disabled lets the machine compare it with the incoming value before updating it.
