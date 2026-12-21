@@ -128,7 +128,7 @@ A Transition contains at least the following:
 - `guard`: a pure function that evaluates whether the Transition may be applied; when omitted, it is treated as always valid
 - `action`: an optional function that changes Context or performs a side effect
 - `target_state`: the destination State
-- `outcome_policy`: the Event outcome policy when the Transition is not applicable; optional, but SHOULD be explicit
+- `outcome_policy`: the Event outcome policy when the Transition is not applicable. This field is optional on each Transition but SHOULD be explicit. Step 5 of Section 4.2 governs how to determine the policy when no candidate is selected.
 
 ### 3.4 Context
 
@@ -237,14 +237,18 @@ When multiple Transitions exist for the same Event, they are evaluated in declar
 1. Obtain, in declaration order, all Transitions in `current_state` whose Event matches `event.type`.
 2. Evaluate each Guard in order.
 3. Select the first candidate whose Guard succeeds.
-4. Do not evaluate later candidates after one has been selected.
+4. Once a candidate is selected, stop evaluating later candidates for selection. Section 4.2.1 governs observation of co-satisfiable candidates.
 5. If no candidate succeeds, return `DISCARDED`, `REJECTED`, or `UNHANDLED` according to the outcome policy.
+
+For step 5, the definition set (Section 3.5) MUST identify a policy that determines a unique outcome both when there are no candidates and when all candidates fail their Guards. If multiple policies apply, their precedence or a resolution rule MUST be explicit. Section 7.3 applies when an Event is identified as delayed and the current State has no corresponding Transition.
+
+For example, suppose candidate A specifies rejection on Guard failure and candidate B specifies discard. If both Guards fail, the selection order in steps 1–4 alone does not determine the outcome. A shared rule MAY specify which policy applies when both Guards fail.
 
 Because Guard evaluation order is semantically significant, reordering definitions MUST be treated as a behavioral change.
 
 #### 4.2.1 Co-Satisfiable Candidates
 
-By step 4, candidates that were not selected are **neither evaluated nor observed**. When candidates are mutually exclusive, this is only a matter of efficiency. But when **two or more candidates for the same Event can hold at once**, only the selected candidate is recorded, and **the fact that another trigger also held leaves no trace**.
+The engine has already evaluated every candidate preceding the selected one, and each failed its Guard. Because step 4 ends evaluation for selection, the selection result alone generally does not reveal which later candidates also held.
 
 When multiple candidates for the same Event can hold at once, those candidates MUST declare that they are co-satisfiable.
 
@@ -254,7 +258,11 @@ The declaration contains at least:
 - **why_one_is_chosen**: why selecting a single candidate is nevertheless correct (identical effect, a precedence fixed by the domain, and so on)
 - **must_record**: those unselected candidates whose having held MUST be recorded
 
-For declared candidates, the engine or the Action MUST be able to retain **the set of candidates that held** in the outcome (Sections 6.1 and 12). Only the record is added; evaluation order and the meaning of selection are unchanged.
+For declared candidates, the engine or the Action MUST be able to retain **the set of candidates that held** in the outcome (Sections 6.3 and 12).
+
+The record of co-satisfaction MUST use the State, Event, and Context values in effect at selection. To determine the set, the engine or the Action MAY reuse existing Guard results and, where necessary, evaluate the pure Guards of later candidates for observation. This observation MUST NOT change the selection or execute the Action of any unselected candidate.
+
+For example, suppose candidates A, B, and C for the same Event have Guards `x < 0`, `x > 0`, and `x >= 2` in declaration order, and B and C are declared co-satisfiable. When `x` is 1 or 2 at selection, A fails and B is selected. The set is `{B}` for 1 and `{B, C}` for 2. If B's Action resets `x` to 0, the set remains unchanged.
 
 Multiple triggers with the same effect MUST NOT be recorded under the name of the first matching candidate alone. When the record collapses to one, later analysis cannot distinguish "the other trigger did not hold" from "the other trigger held but was not recorded".
 
@@ -435,7 +443,7 @@ A Boundary State restricts acceptable Events and can suppress duplicate submissi
 
 ### 7.3 Delayed Events
 
-If a delayed Event arrives when the current State has no corresponding Transition, the Event is discarded or rejected according to the outcome policy.
+If a delayed Event arrives when the current State has no corresponding Transition, return `DISCARDED` or `REJECTED` according to the policy determined under step 5 of Section 4.2.
 
 However, when different requests share the same State and Event type, State mismatch alone cannot distinguish an old Event. When necessary, explicit request identity, generation, correlation, or equivalent data is used as part of Context and the Guard contract.
 
@@ -783,6 +791,8 @@ When no engine executes the definitions — that is, when the definitions are us
 
 - Outcome for each State × Event combination
 - A/B tests for Guard success and failure
+- Outcome and reason when there are no candidates or all Guards fail, covering conflicting policies, known delayed Events, and unknown Events (Sections 4.2 and 7.3)
+- For each input in the example in Section 4.2.1, verify that only B's Action runs, exactly once, and that the recorded set reflects the candidates that held at selection
 - Transition execution order
 - State and Context after Action failure
 - AUTO limits and cycle detection
