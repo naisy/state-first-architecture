@@ -107,6 +107,8 @@ The model MAY represent a distinction using separate States, Context within a St
 
 For example, if the previous input value suffices, the model need only retain that value. SFA does not require the full history, a State ID per history, or minimization of the automaton. Section 15.1 illustrates this principle.
 
+This section addresses which distinctions the model must preserve. Section 3.6 covers how the retained information determines each Guard's truth value. Section 4.2 covers candidate selection.
+
 ### 3.2 State Definition
 
 A State definition MUST contain at least the following:
@@ -143,6 +145,8 @@ A Transition contains at least the following:
 - `action`: an optional function that changes Context or performs a side effect
 - `target_state`: the destination State
 - `outcome_policy`: the Event outcome policy when the Transition is not applicable. This field is optional on each Transition but SHOULD be explicit. Step 5 of Section 4.2 governs how to determine the policy when no candidate is selected.
+
+For example, if a candidate specifies `REJECT_IF_GUARD_FALSE` and its Guard is false, evaluation continues with the next candidate, if any. The outcome policy applies at step 5 of Section 4.2 when no candidate is selected.
 
 ### 3.4 Context
 
@@ -187,7 +191,19 @@ Even when some of these elements are implemented directly in code, they MUST be 
 
 ### 3.6 Guard Contract and Validity Range
 
-The Guard registry contract (Section 3.5) is not satisfied by the predicate name and the meaning of its truth value alone. When a Guard contains an **approximation**, that approximation MUST be declared.
+#### 3.6.1 Requirements for All Guards
+
+For each Guard, the definition set (Section 3.5) MUST specify the following so that each permitted combination of inputs determines exactly one truth value.
+
+- The State, Event, and Context fields used, with each value's type, domain, producer, and observation point (Section 3.4.1).
+- The necessary and sufficient condition for the Guard to be true. Specify whether boundary values are included, along with units, rounding rules, and type conversions wherever they affect the result.
+- How and where to handle missing inputs, out-of-range values, acquisition failures, or inconclusive approximations if any can occur. If the system handles such a case as a separate Event before Guard evaluation, reference that rule.
+
+A definition MAY use an expression, a decision table, or a precisely defined pure function to specify the condition. A description that permits different truth values for the same definition and inputs fails this requirement. Section 15.2 illustrates a boundary case.
+
+#### 3.6.2 Additional Requirements for Guards with Approximations
+
+When a Guard contains an **approximation**, that approximation MUST be declared.
 
 An approximation is any means of reaching a decision with finite resources by examining only part of the subject, or by representing the subject with a simplified model. Examples include a bounded lookahead depth, sampling, reuse of a cached value, a search with an upper bound, and aggregation into a single representative value.
 
@@ -222,6 +238,40 @@ A declaration of judgements not owned SHOULD be written in a form that can be ch
 
 > A judgement will be placed wherever there is a place to put it. The incentive — "it would be quicker to count it here", "it would be quicker to decide it here" — arises on every implementation. Declaring what is not owned gives the definition an answer to that incentive. Without the declaration, the same rule is copied into several places and diverges over time.
 
+### 3.8 Definition Gaps
+
+A **definition gap** is a point where a missing requirement, design decision, or part of the state machine definition prevents the definition set from determining a required behavior within scope. A model under development MAY record known behavior alongside definition gaps.
+
+#### 3.8.1 Content and Location
+
+A recorded gap MUST identify the affected subject and location, what is known, what is missing, and the basis for this assessment. Locate the gap as precisely as the available information permits, for example at a State, an Event, or a particular candidate's Guard or Action. Leave an unknown successor unspecified. The following categories help identify what remains to be decided.
+
+| Category | Missing information |
+| --- | --- |
+| Specification | What behavior is required and under which conditions |
+| Design | How to achieve a known result, including which information to retain, when to retain it, and which operations to perform |
+| Automaton | How the definition set represents a known distinction, condition, operation, or transition in the agreed design |
+
+Lack of investigation, implementation, or verification alone does not establish a definition gap. An explicit decision to do nothing or discard an input is defined behavior.
+
+#### 3.8.2 Diagrams and Execution
+
+A diagram SHOULD mark a gap at its location, describe the missing information, and distinguish its links to known elements from executable Transitions, for example with dashed lines. End the depiction at the gap if the successor is unknown. Preserve known branches and mark only the affected branches.
+
+For example, an application has known startup and termination boundaries, but what it should do after startup is undecided.
+
+```text
+Startup - - > [Definition gap · Specification · What happens after startup?] - - > Termination
+```
+
+The dashed links show the extent of current knowledge. The diagram implies neither immediate termination nor eventual termination along every path. If termination itself is uncertain, omit the second link and the termination label.
+
+A tool MUST NOT treat a gap marker or its explanatory links as executable States, Transitions, or Event outcomes. A generator or execution engine MUST NOT invent behavior that depends on a gap or connect the surrounding elements directly to bypass it. It MUST identify the gap and the dependent scope. For that scope, it MUST NOT report that code generation or loading for execution succeeded. Checks and generation for independently defined scopes MAY continue.
+
+#### 3.8.3 Resolution
+
+Before marking a gap as resolved, the reviewer MUST confirm that the definition set determines the affected decision and result or that a scope change made the decision unnecessary. If only part of the gap is resolved, identify the remaining gap at its location. Implementation and verification are assessed separately.
+
 ---
 
 ## 4. Engine Execution Semantics
@@ -247,6 +297,8 @@ A `correlation_id` or timestamp MAY be used for domain requirements or observabi
 ### 4.2 Ordered Transition Evaluation
 
 When multiple Transitions exist for the same Event, they are evaluated in declaration order as priority order.
+
+During one candidate selection for one Event, all candidates MUST use the same State, Event, and Context values. For changing inputs such as a clock reading, use the value at the declared observation point. Candidates MUST NOT use different values obtained by taking fresh readings. This rule does not require copying the entire Context.
 
 1. Obtain, in declaration order, all Transitions in `current_state` whose Event matches `event.type`.
 2. Evaluate each Guard in order.
@@ -425,6 +477,8 @@ An additional click during rapid repeated input, or stale UI input after a proce
 Identity inconsistency, insufficient authorization, ownership conflict, and unsatisfied mandatory preconditions SHOULD be `REJECTED` because the caller or operator needs to know about them.
 
 An Event that may indicate a missing definition SHOULD be `UNHANDLED` rather than silently discarded.
+
+`UNHANDLED` is a runtime outcome for an Event. Identifying a definition gap during design (Section 3.8) does not require dispatching an Event.
 
 ### 6.3 Observability
 
@@ -703,6 +757,7 @@ An observation that omits this confirmation cannot distinguish **that no progres
 When definitions are structured, static analysis can detect:
 
 - undefined target States
+- recorded definition gaps, references identifying the affected scope, and uses of gap markers as executable targets (Section 3.8)
 - unreachable States
 - unintended terminal States
 - inconsistencies between the Event catalog and Transitions
@@ -805,10 +860,13 @@ Even complete coverage of State and Event combinations cannot by itself establis
 
 When no engine executes the definitions — that is, when the definitions are used only as a design and verification baseline — **the fact that verification has covered every declared Transition is not evidence that the implementation performs those Transitions**. In that case, verification is placed not on Transition coverage but on the correspondence between Guards, invariants, and the mechanism (where each declared decision is actually made).
 
+For both generated code and direct evaluation, tests SHOULD exercise the actual input path and check the values compared, candidate order, selected Action, and effects against the definition. Successful code generation alone cannot establish that a boundary matches the domain specification.
+
 ### 11.3 Recommended Contract Tests
 
 - Outcome for each State × Event combination
 - A/B tests for Guard success and failure
+- Truth values of evaluated Guards, the selected Transition, and which Actions run or are skipped at and on each side of a boundary. Derive expectations from the domain specification, independently of the expression under test (Section 15.2).
 - Outcome and reason when there are no candidates or all Guards fail, covering conflicting policies, known delayed Events, and unknown Events (Sections 4.2 and 7.3)
 - For each input in the example in Section 4.2.1, verify that only B's Action runs, exactly once, and that the recorded set reflects the candidates that held at selection
 - Transition execution order
@@ -908,6 +966,20 @@ The following is a reference schema. It does not require a specific implementati
       "outcome_policy": "REJECT_IF_GUARD_FALSE"
     }
   ]
+}
+```
+
+Example of a definition gap during design (Section 3.8). The fields `before` and `after` refer to known boundaries. Omit `after` when the successor is unknown. Keep this information separate from executable `next_transitions`.
+
+```json
+{
+  "definition_gap": {
+    "kind": "specification",
+    "before": "STARTUP",
+    "after": "TERMINATION",
+    "missing": "Work to perform after startup and the conditions for finishing it",
+    "basis": "The requirements specify only startup and termination"
+  }
 }
 ```
 
@@ -1109,6 +1181,7 @@ An implementation conforms to Core SFA when it provides:
 - a defined Transition evaluation order
 - observable Event outcomes
 - a declared provenance for every Context item used in a decision (Section 3.4.1)
+- a contract determining each Guard's truth value and evaluation against common input values within each candidate selection (Sections 3.6.1 and 4.2)
 - a declared validity range and breaking condition for every Guard that contains an approximation (Section 3.6)
 - a declared forensic minimum for every invariant it defines (Section 10.2)
 - a declared precondition wherever the validity of an invariant depends on configuration (Section 10.3)
@@ -1160,6 +1233,8 @@ The declaration of the population MUST be held **separately from the way the che
 
 Without a declared population, the denominator of the adoption ratio is undetermined. The number of declarations satisfied can still be counted, but **the number not satisfied cannot**. Because a claim of conformance includes the claim that nothing is left unsatisfied, a claim without a denominator cannot be checked.
 
+If a definition gap (Section 3.8) prevents determining whether a conformance requirement is met, the requirement MUST NOT be counted as satisfied. Exclude gap markers and explanatory links from counts of executable States and Transitions. An empty list of recorded gaps provides no evidence about unexamined areas.
+
 ### 14.5 Progressive Adoption
 
 The requirements of a conformance level cannot always be applied to an existing system at once. When they cannot, the following two MUST be distinguished:
@@ -1199,3 +1274,14 @@ Initially, notifications are disabled and the previous value is 0. Each `SAMPLE(
 | `SAMPLE(1)` | No notification | Value remains 1. No notification |
 
 Both runs end with notifications enabled and a previous value of 1. Comparing only the final states would miss the difference in notification counts. Dropping samples while notifications are disabled leaves the previous value at 0 in the second run, producing one extra notification. Keeping the previous value in Context even while disabled lets the machine compare it with the incoming value before updating it.
+
+### 15.2 Whether a Deadline Is Inclusive
+
+A request starts processing only if received strictly before its deadline. Both times are integers in milliseconds from the same origin on the same clock. The machine stores the deadline `d` in Context when it starts waiting. The input producer reads the receipt time `t` once when the input arrives and includes it in the Event. This example assumes both values are available.
+
+While waiting, evaluate the following candidates for the same Event in order.
+
+1. If `t >= d`, enter the expired State without starting processing.
+2. If `t < d`, enter the processing State and start processing once.
+
+For `d = 100` and `t = 99`, the first Guard is false, so the second candidate is selected. Even if the clock advances to 100 during evaluation, both candidates use 99. For `t = 100` and `t = 101`, the first candidate is selected. Testing only 99 and 101 misses an implementation that accepts requests exactly at the deadline.
